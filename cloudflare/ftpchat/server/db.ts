@@ -20,6 +20,15 @@ export async function allowChatRequest(env:Env,request:Request){
  const win=Math.floor(Date.now()/10000);return await budget(env,"chat:"+hash,win,5)?0:(win+1)*10000;
 }
 export async function allowModelRequest(env:Env){if(!env.DB||!env.RATE_LIMIT_SECRET||env.GEMINI_ENABLED!=="1")return false;const limit=Math.min(500,Math.max(1,Number(env.GEMINI_DAILY_LIMIT)||50));return budget(env,"model:global",Math.floor(Date.now()/86400000),limit);}
+// Store cooldowns centrally so new Worker isolates do not retry an exhausted model.
+export async function modelAvailable(env:Env,model:string){
+ const row=await needDb(env).prepare("SELECT window FROM ptech_chat_limits WHERE bucket=?").bind("model:cooldown:"+model).first<{window:number}>();
+ return !row||row.window<=Date.now();
+}
+export async function deferModel(env:Env,model:string,ms:number){
+ const until=Date.now()+Math.max(30000,Math.min(86400000,ms));
+ await needDb(env).prepare("INSERT INTO ptech_chat_limits(bucket,window,hits) VALUES(?,?,0) ON CONFLICT(bucket) DO UPDATE SET window=max(window,excluded.window),hits=0").bind("model:cooldown:"+model,until).run();
+}
 type Row={id:string,document_id:string,chunk_index:number,content:string,created_at:string,title:string,source_type:KnowledgeDocument["source_type"],expires_at:string|null}
 const ACTIVE="d.publication_state='published' AND d.deleted_at IS NULL AND (d.expires_at IS NULL OR d.expires_at>?) AND (d.effective_at IS NULL OR d.effective_at<=?)";
 const SELECT="SELECT c.id,c.document_id,c.chunk_index,c.content,c.created_at,d.title,d.source_type,d.expires_at FROM ptech_knowledge_chunks c JOIN ptech_knowledge_documents d ON d.id=c.document_id WHERE ";

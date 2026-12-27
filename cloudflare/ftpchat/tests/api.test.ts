@@ -18,3 +18,29 @@ test("model receives only fixed public topic and not raw user text or health",as
 
 test("verified student can personalize but cannot edit",async()=>{const f=dbFixture(),env={DB:f.adapter,AUTH_ENABLED:"1",KB_WRITE_ENABLED:"1",FTPHUB_AUTH:broker({roles:["student"],capabilities:["chat:personalize"],displayName:"Synthetic Student",avatarRef:"opaque"})};const session=await (await call("/api/admin/session","GET",undefined,env,true)).json() as any;assert.equal(session.displayName,"Synthetic Student");assert.equal(session.avatar,"/api/profile/avatar");assert.equal(session.canEdit,false);assert.equal((await call("/api/admin/drafts","POST",{text:"public fact"},env,true)).status,401);});
 test("effective future and expired entries not retrieved",async()=>{const f=dbFixture();const stmt=f.db.prepare("INSERT INTO ptech_knowledge_documents(id,title,source_type,category,created_at,updated_at,publication_state,effective_at,expires_at) VALUES(?,?,\'text\',\'branch\',?,?,\'published\',?,?)"),chunk=f.db.prepare("INSERT INTO ptech_knowledge_chunks(id,document_id,chunk_index,content,created_at) VALUES(?,?,0,?,?)");const now=new Date().toISOString();for(const [id,ef,ex] of [["future",new Date(Date.now()+86400000).toISOString(),null],["expired",null,new Date(Date.now()-86400000).toISOString()],["current",null,null]]){stmt.run(id,"กล้อง",now,now,ef,ex);chunk.run(id+"-c",id,"กล้อง",now);}const results=await searchKnowledge({DB:f.adapter} as any,"กล้อง");assert.deepEqual(results.map(r=>r.document_id),["current"]);});
+
+test("free model rotation skips cooled-down models and charges every attempt against shared quota",async()=>{
+ const f=dbFixture(),orig=globalThis.fetch,seen:string[]=[];
+ const env={DB:f.adapter,GEMINI_ENABLED:"1",GEMINI_API_KEY:"synthetic-key",RATE_LIMIT_SECRET:"synthetic-secret",GEMINI_DAILY_LIMIT:"4"};
+ const input={messages:[{role:"user",content:"รูรับแสง"}],chunks:[],language:"th",intent:"general",privacyBlocked:false} as const;
+ globalThis.fetch=async(url)=>{const model=String(url).split("/models/")[1].split(":")[0];seen.push(model);if(model==="gemini-helium")return Response.json({error:{details:[{violations:[{quotaId:"GenerateRequestsPerDayPerProjectPerModel"}]}]}},{status:429}); if(model==="gemini-4-hydrogen")return Response.json({error:{}},{status:429,headers:{"Retry-After":"120"}});return Response.json({candidates:[{content:{parts:[{text:"รูรับแสง"}]}}]});};
+ try{
+  assert.equal((await askPublicModel(env as any,input as any)).provider,"gemini-3.5-flash-lite");
+  assert.deepEqual(seen,["gemini-helium","gemini-4-hydrogen","gemini-3.5-flash-lite"]);
+  assert.equal((await askPublicModel(env as any,input as any)).provider,"gemini-3.5-flash-lite");
+  assert.equal(seen.length,4);assert.equal((await askPublicModel(env as any,input as any)).provider,"local-fallback");
+  assert.equal(seen.length,4);
+  assert.ok(Number(f.db.prepare("SELECT window FROM ptech_chat_limits WHERE bucket='model:cooldown:gemini-helium'").get()?.window)>Date.now()+5*3600000);
+ }finally{globalThis.fetch=orig;}
+});
+test("model never calls provider if quota store missing or billing/auth denied",async()=>{
+ const f=dbFixture(),orig=globalThis.fetch;let calls=0;
+ const env={DB:f.adapter,GEMINI_ENABLED:"1",GEMINI_API_KEY:"synthetic-key",RATE_LIMIT_SECRET:"synthetic-secret",GEMINI_DAILY_LIMIT:"9"};
+ const input={messages:[{role:"user",content:"ISO"}],chunks:[],language:"th",intent:"general",privacyBlocked:false};
+ globalThis.fetch=async()=>{calls++;return Response.json({error:{}},{status:403});};
+ try{
+  assert.equal((await askPublicModel({...env,DB:undefined} as any,input as any)).provider,"local-fallback");
+  assert.equal((await askPublicModel({...env,RATE_LIMIT_SECRET:undefined} as any,input as any)).provider,"local-fallback"); assert.equal(calls,0);
+  assert.equal((await askPublicModel(env as any,input as any)).provider,"local-fallback"); assert.equal(calls,1);
+ }finally{globalThis.fetch=orig;}
+});
