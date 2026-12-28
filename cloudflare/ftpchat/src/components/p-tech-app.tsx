@@ -1,3 +1,4 @@
+import {transmissibleMessages} from "../lib/types";
 ﻿"use client";
 
 import type { ImgHTMLAttributes } from "react";
@@ -512,7 +513,7 @@ export function PTechApp() {
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { "content-type": "application/json", "x-client-id": deviceId || getDeviceId() },
-        body: JSON.stringify({ messages: nextMessages, clientId: deviceId || getDeviceId(), responseLanguage }),
+        body: JSON.stringify({ messages: transmissibleMessages(nextMessages), clientId: deviceId || getDeviceId(), responseLanguage }),
       });
       const data = await response.json();
       if (response.status === 429 && data.lockedUntil) {
@@ -667,7 +668,7 @@ export function PTechApp() {
     setShowNineQ(false);
     const note=isNineQAtRisk(total,q9)?"แนะนำให้ติดต่อผู้เชี่ยวชาญหรือคลินิกกำลังใจเพื่อประเมินเพิ่มเติมนะคะ":"ดูแลตัวเองและติดตามอาการ หากยังไม่สบายใจควรติดต่อคลินิกกำลังใจนะคะ";
     const urgent=q9>0?" หากรู้สึกไม่ปลอดภัย กรุณาติดต่อคนที่ไว้ใจได้ทันที โทร 1323 หรือ 1669 กรณีฉุกเฉินค่ะ":"";
-    setMessages(current=>[...current,{role:"user",content:"แบบประเมินโรคซึมเศร้า 9Q"},{role:"assistant",content:`คะแนนรวม ${total} · ${level}\nผลนี้เป็นการคัดกรอง ไม่ใช่การวินิจฉัยโรค ${note}${urgent}\nผลคำนวณบนอุปกรณ์นี้เท่านั้น ไม่ได้ส่งคำตอบไปยัง AI หรือฐานข้อมูล`}]);
+    setMessages(current=>[...current,{role:"user",localOnly:true,content:"แบบประเมินโรคซึมเศร้า 9Q"},{role:"assistant",localOnly:true,content:`คะแนนรวม ${total} · ${level}\nผลนี้เป็นการคัดกรอง ไม่ใช่การวินิจฉัยโรค ${note}${urgent}\nผลคำนวณบนอุปกรณ์นี้เท่านั้น ไม่ได้ส่งคำตอบไปยัง AI หรือฐานข้อมูล`}]);
   }
 
   return (

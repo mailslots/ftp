@@ -12,12 +12,12 @@ async function body(r:Request){
 export const onRequest=async(ctx:{request:Request;env:Env;waitUntil(p:Promise<unknown>):void})=>{
  const r=ctx.request,url=new URL(r.url),path=url.pathname,m=r.method.toUpperCase(),env=ctx.env;
  try{
-  if(path==="/api/health"&&m==="GET")return json({ok:true,databaseConfigured:!!env.DB,ssoConfigured:!!env.FTPHUB_AUTH&&env.AUTH_ENABLED==="1",publicModelEnabled:env.GEMINI_ENABLED==="1",knowledgeWritesEnabled:env.KB_WRITE_ENABLED==="1"});
+  if(path==="/api/health"&&m==="GET")return json({ok:true,databaseConfigured:!!env.DB,ssoConfigured:!!env.FTPHUB_AUTH&&env.AUTH_ENABLED==="1",publicModelEnabled:false,knowledgeWritesEnabled:env.KB_WRITE_ENABLED==="1"});
   if(path==="/api/chat"&&m==="GET")return Response.redirect(url.origin+"/",302);
   if(path==="/api/chat"&&m==="POST"){
    sameOrigin(r);const input=await body(r);
    const checked=new Request(r.url,{method:"POST",headers:r.headers,body:JSON.stringify(input)});
-   return await createChatHandler(env,ctx)(checked);
+   return await createChatHandler({...env,GEMINI_ENABLED:"0"},ctx)(checked);
   }
   // No sensitive 9Q persistence. Archive is not reachable via this API.
   if(path==="/api/nineq"||path==="/api/admin/nineq")return json({error:"แบบประเมินคำนวณบนอุปกรณ์เท่านั้น ไม่เปิดบันทึกหรือเข้าถึงข้อมูลสุขภาพ"},403);
@@ -34,7 +34,7 @@ export const onRequest=async(ctx:{request:Request;env:Env;waitUntil(p:Promise<un
   if(m!=="GET")sameOrigin(r);
   const p=await requirePrincipal(r,env);
   if(path==="/api/admin/documents"&&m==="GET")return json(await listDocuments(env,p));
-  if(path==="/api/admin/drafts"&&m==="POST")return json({draft:await createDraft(env,p,await body(r))},201);
+  if(path==="/api/admin/drafts"&&m==="POST")return json({draft:await createDraft({...env,GEMINI_ENABLED:"0"},p,await body(r))},201);
   const draftMatch=path.match(/^\/api\/admin\/drafts\/([^/]+)\/(confirm|cancel)$/);
   if(draftMatch&&validId(draftMatch[1])&&m==="POST"){
    return json(draftMatch[2]==="confirm"?await confirmDraft(env,p,draftMatch[1],await body(r)):await cancelDraft(env,p,draftMatch[1]));

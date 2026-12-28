@@ -44,3 +44,46 @@ test("model never calls provider if quota store missing or billing/auth denied",
   assert.equal((await askPublicModel(env as any,input as any)).provider,"local-fallback"); assert.equal(calls,1);
  }finally{globalThis.fetch=orig;}
 });
+
+
+import {transmissibleMessages} from "../src/lib/types";
+test("student and guest routes never invoke Gemini, even when environment is enabled",async()=>{
+ const f=dbFixture(),orig=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;return Response.json({});};
+ try{
+ const env={DB:f.adapter,GEMINI_ENABLED:"1",GEMINI_API_KEY:"synthetic-secret",RATE_LIMIT_SECRET:"synthetic-rate"};
+ assert.equal((await (await call("/api/health","GET",undefined,env)).json() as any).publicModelEnabled,false);
+ const items=[
+  ["รูรับแสงคืออะไร","รูรับแสง"],
+  ["ประกันอุบัติเหตุคุ้มครองเท่าไร","ยังไม่มีข้อมูลกรมธรรม์"],
+  ["ภาค 2/2569 สอบกลางภาควันไหน","ยังไม่มีปฏิทิน"],
+  ["นโยบาย วิสัยทัศน์ MCT คืออะไร","ยังไม่มีนโยบาย"],
+  ["แบบประเมินโรคซึมเศร้า 9Q คะแนนรวม: 27","อุปกรณ์"]
+ ];
+ for(const [question,want] of items){
+ const r=await call("/api/chat","POST",{messages:[{role:"user",content:question}],clientId:crypto.randomUUID()},env);
+ assert.equal(r.status,200);const data=await r.json() as any;assert.ok(data.answer.includes(want),question+":"+data.answer);
+ assert.ok(!data.answer.includes("120,000"));assert.ok(!data.answer.includes("16-24 มกราคม"));assert.ok(!data.answer.includes("27 คะแนน"));
+ }
+ assert.equal(calls,0);
+ await call("/api/admin/drafts","POST",{text:"การถ่ายภาพ: ข้อมูลตัวอย่างสำหรับตรวจสอบ"},{...env,AUTH_ENABLED:"1",KB_WRITE_ENABLED:"1",FTPHUB_AUTH:broker()},true);
+ assert.equal(calls,0);
+ }finally{globalThis.fetch=orig;}
+});
+test("browser-only assessment content is excluded from later API payload",()=>{
+ const output=transmissibleMessages([{role:"user",content:"แบบประเมิน",localOnly:true},{role:"assistant",content:"คะแนนรวม 27",localOnly:true},{role:"user",content:"รูรับแสงคืออะไร"}]);
+ assert.deepEqual(output,[{role:"user",content:"รูรับแสงคืออะไร"}]);
+});
+
+test("staff approved plain text is found by precise title; pending and expired rows stay hidden",async()=>{
+ const f=dbFixture(),env={DB:f.adapter,AUTH_ENABLED:"1",KB_WRITE_ENABLED:"1",FTPHUB_AUTH:broker()};
+ const data=await (await call("/api/admin/drafts","POST",{title:"เวลาใช้ห้องตัดต่อ",text:"ห้องตัดต่อตามตัวอย่างทดสอบเปิด 09:00",category:"academic"},env,true)).json() as any;
+ let r=await call("/api/chat","POST",{messages:[{role:"user",content:"เวลาใช้ห้องตัดต่อ"}],clientId:crypto.randomUUID()},env);
+ assert.ok(!(await r.json() as any).answer.includes("09:00"));
+ assert.equal((await call("/api/admin/drafts/"+data.draft.id+"/confirm","POST",{revision:data.draft.revision,publicApproved:true},env,true)).status,200);
+ r=await call("/api/chat","POST",{messages:[{role:"user",content:"เวลาใช้ห้องตัดต่อ"}],clientId:crypto.randomUUID()},env);
+ const shown=await r.json() as any;assert.ok(shown.answer.includes("09:00"));assert.equal(shown.sources[0].title,"เวลาใช้ห้องตัดต่อ");
+ f.db.prepare("UPDATE ptech_knowledge_documents SET expires_at=? WHERE id=?").run(new Date(Date.now()-1000).toISOString(),data.draft.id);
+ r=await call("/api/chat","POST",{messages:[{role:"user",content:"เวลาใช้ห้องตัดต่อ"}],clientId:crypto.randomUUID()},env);
+ assert.ok(!(await r.json() as any).answer.includes("09:00"));
+});

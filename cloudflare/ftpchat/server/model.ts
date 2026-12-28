@@ -56,6 +56,14 @@ async function generate(env:Env,prompt:string,lang:ResponseLanguage){
 const topicKeywords:[RegExp,string][]=[[/กล้อง|camera|dslr|mirrorless/i,"camera selection"],[/เลนส์|lens/i,"lens selection"],[/รูรับแสง|aperture/i,"aperture"],[/ชัตเตอร์|shutter/i,"shutter speed"],[/iso/i,"ISO"],[/แสง|lighting/i,"lighting"],[/องค์ประกอบ|composition/i,"composition"],[/ตัดต่อ|editing/i,"editing"],[/เสียง|sound/i,"sound"],[/ถ่ายภาพ|photo/i,"photography"],[/ภาพยนตร์|film|cinema/i,"filmmaking"],[/สี|color/i,"color grading"]];
 export function publicTopics(text:string){return topicKeywords.filter(([re])=>re.test(text)).map(([,t])=>t);}
 function fallback(lang:ResponseLanguage,topics:string[]){
+ const glossary:Record<string,[string,string,string]>={
+  "aperture":["รูรับแสงคือช่องที่ควบคุมปริมาณแสงผ่านเลนส์ ค่า f ต่ำหมายถึงช่องกว้างกว่า และมักทำให้ระยะชัดตื้นขึ้น","Aperture controls the lens opening. A smaller f-number means a wider opening and generally shallower depth of field.","光圈控制镜头通光量。f 值越小，开口越大，景深通常越浅。"],
+  "shutter speed":["ความเร็วชัตเตอร์กำหนดระยะเวลาที่เซนเซอร์รับแสง ชัตเตอร์เร็วช่วยหยุดการเคลื่อนไหว ช้าลงทำให้เห็นการเบลอของวัตถุที่เคลื่อนที่","Shutter speed controls exposure duration. Faster settings freeze motion; slower settings can show motion blur.","快门速度控制曝光时间。速度快可凝固运动，速度慢可产生运动模糊。"],
+  "ISO":["ISO เป็นการตั้งค่าความไวของระบบบันทึกภาพ ใช้ ISO สูงขึ้นเมื่อแสงน้อย แต่ควรระวังนอยส์และช่วงไดนามิก","ISO is the camera's sensitivity setting. Higher ISO helps in low light but may increase noise and affect dynamic range.","ISO 是相机的感光度设置。高 ISO 有助于低光拍摄，但可能增加噪点并影响动态范围。"],
+  "color grading":["การปรับแต่งสีเป็นกระบวนการสร้างลักษณะภาพและอารมณ์ด้วยสี ความสว่าง และคอนทราสต์ ควรปรับสมดุลภาพก่อนสร้างลุค","Color grading shapes the look and mood through color, brightness and contrast. Balance the image before applying a creative look.","调色通过色彩、亮度和对比度塑造视觉风格。先校正画面，再建立创意风格。"]
+ };
+ const facts=topics.filter(t=>glossary[t]).map(t=>glossary[t][lang==="en"?1:lang==="zh"?2:0]);if(facts.length)return facts.join("\n\n");
+
  if(topics.length&&topics.includes("camera selection"))return lang==="th"?"เริ่มจากงบและงานหลักค่ะ กล้องเปลี่ยนเลนส์ได้ DSLR มือสอง และเลนส์ครบช่วงกว้าง ปกติ แคบ จะช่วยประหยัดงบ ลองเลือกจากงานที่ทำและเช็กราคาปัจจุบันก่อนซื้อนะคะ":lang==="en"?"Start with your budget and purpose. Consider an interchangeable-lens camera, a used DSLR, and wide, normal and telephoto lenses. Confirm current prices.":"先考虑预算和用途，再比较可换镜头相机、二手单反和不同焦段镜头。请确认最新价格。";
  return lang==="th"?"พี่เทคยังไม่มีข้อมูลที่ยืนยันได้สำหรับคำถามนี้ค่ะ ลองระบุชื่อวิชา ปี/เทอม หรือหัวข้อทางเทคนิคเพิ่ม หรือสอบถามเจ้าหน้าที่โดยตรงนะคะ":lang==="en"?"I need a more specific course, semester, or public technical topic. Please consult staff for personal or university-specific cases.":"请补充具体课程、学期或公开的技术主题。个人资料或学校规则请咨询工作人员。";
 }

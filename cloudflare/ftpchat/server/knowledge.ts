@@ -1,6 +1,6 @@
 import {type Env,needDb,now,HttpError,categories,containsSensitive,makeChunks} from "./db";
 import {type Principal} from "./auth";
-import {publicTopics,suggestPublicMetadata} from "./model";
+
 const isCategory=(v:unknown):v is typeof categories[number]=>categories.includes(v as typeof categories[number]);
 type DraftRow={id:string;owner_subject:string;title:string;body:string;category:string;expires_at:string|null;effective_at:string|null;source:string|null;created_at:string;updated_at:string;state:string;document_id:string|null;replaces_document_id:string|null;replaces_updated_at:string|null};
 function text(v:unknown,max:number){if(typeof v!=="string")throw new HttpError(400,"ข้อมูลข้อความไม่ถูกต้อง");const x=v.trim();if(!x||x.length>max)throw new HttpError(400,"ข้อความว่างหรือยาวเกินกำหนด");return x;}
@@ -23,7 +23,7 @@ export async function createDraft(env:Env,p:Principal,b:Record<string,unknown>){
  let category=isCategory(b.category)?b.category:guessCategory(body);
  // Exact local fact preserved; optional title suggestion receives category and allowlisted topic labels, never draft text.
  const firstLine=body.replace(/^เพิ่มข้อมูล\s*[:：]?\s*/,"").split(/[\n。]/)[0].slice(0,90);
- const topic=publicTopics(body);const suggested=topic.length?await suggestPublicMetadata(env,category,topic):null;
+ const suggested=null; // Local draft title; no external model on this student-facing application.
  const title=safePublic(typeof b.title==="string"&&b.title.trim()?text(b.title,120):firstLine||suggested||"ข้อมูลใหม่");const id=crypto.randomUUID(),at=now();
  const replaceId=typeof b.replaceDocId==="string"?b.replaceDocId:null,old=replaceId?await getEditableDocument(env,p,replaceId):null;
  const ef=effective(b.effective_at),ex=expiry(b.expires_at),source=sourceText(b.source);validDates(ef,ex);

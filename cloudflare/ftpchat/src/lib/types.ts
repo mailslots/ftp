@@ -26,7 +26,11 @@ export type KnowledgeChunk = {
 export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
+  localOnly?: boolean;
 };
+
+/** Browser-only assessment results must never enter the next API request. */
+export const transmissibleMessages=(messages:ChatMessage[])=>messages.filter(m=>!m.localOnly).map(({role,content})=>({role,content}));
 
 export type ResponseLanguage = "th" | "en" | "zh";
 

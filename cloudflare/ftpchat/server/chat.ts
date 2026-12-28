@@ -3,6 +3,7 @@ import {askPublicModel,translatePublicAnswer,isPublicDerived} from "./model";
 import type {ChatMessage,KnowledgeChunk,ResponseLanguage} from "../src/lib/types";
 class NextResponse {static json(input:unknown,options:{status?:number}={}) {return Response.json(input,{status:options.status??200,headers:{"Cache-Control":"no-store"}});} }
 export function createChatHandler(env:Env,ctx:WaitContext) {
+ env={...env,GEMINI_ENABLED:"0"}; // public/student-facing client must not call Gemini
  let modelIntent="general";let modelPrivacyBlocked=false;
  const askModel=(input:{messages:ChatMessage[];chunks:KnowledgeChunk[];language?:ResponseLanguage;[k:string]:unknown})=>askPublicModel(env,{...input,intent:modelIntent,privacyBlocked:modelPrivacyBlocked});
  const getAppSettings=()=>getSettings(env);
@@ -192,7 +193,7 @@ async function localizeAnswer(answer:string,language:ResponseLanguage) {
  const thaiAnswer=feminineTone(answer||"");if(language==="th"||!thaiAnswer.trim())return thaiAnswer;
  if(modelPrivacyBlocked || !isPublicDerived(modelIntent))return language==="en"?"This answer is shown in Thai to keep your personal information private.\n"+thaiAnswer:"为保护隐私，以下内容以泰语显示。\n"+thaiAnswer;
  const translated=await translatePublicAnswer(env,thaiAnswer,language);
- return translated||thaiAnswer;
+ return translated||(language==="en"?"This verified answer is currently available in Thai.\n":"该已核实内容目前仅提供泰语版本。\n")+thaiAnswer;
 }
 
 function presentAnswer(answer: string, language: ResponseLanguage) {
@@ -390,12 +391,8 @@ function answerMentalHealthQuestion(question: string) {
 
   const asksContact = /\u0e15\u0e34\u0e14\u0e15\u0e48\u0e2d|\u0e17\u0e35\u0e48\u0e44\u0e2b\u0e19|\u0e40\u0e1a\u0e2d\u0e23\u0e4c|hotline|facebook|\u0e19\u0e31\u0e14|\u0e04\u0e25\u0e34\u0e19\u0e34\u0e01/.test(lower);
   const contact = [
-    "ถ้ายังไม่พร้อมคุยกับคลินิกกำลังใจโดยตรง เริ่มจากคุยกับพี่ส้มหรือพี่แก้ว เจ้าหน้าที่ฝ่ายพัฒนานักศึกษาของคณะก่อนได้ค่ะ",
-    "พี่ส้มกับพี่แก้วนั่งอยู่ในห้องหน้าคณะ บริเวณใกล้ LED ประชาสัมพันธ์หน้าคณะ ถ้าคิดอะไรไม่ออกหรือไม่รู้จะเริ่มติดต่อใคร ให้ไปหาพี่ทั้งสองคนก่อนได้",
-    "บริการให้คำปรึกษา RMUTT ติดต่อได้ที่ฝ่ายแนะแนวการศึกษาและอาชีพ ชั้น 2 กองพัฒนานักศึกษา",
-    "เปิดวันจันทร์-ศุกร์ เวลา 09.00-16.30 น. Hotline 08 0197 2024",
-    "ติดตามและนัดหมายผ่าน Facebook งานบริการให้คำปรึกษา RMUTT: https://www.facebook.com/profile.php?id=100063935491321",
-    "เคสที่ซับซ้อนอาจส่งต่อคลินิกกำลังใจ เพื่อพบผู้เชี่ยวชาญเฉพาะด้าน ในวันเสาร์ที่ 2 และเสาร์ที่ 4 ของทุกเดือน",
+    "ติดต่อฝ่ายพัฒนานักศึกษาของคณะหรือบริการให้คำปรึกษาของมหาวิทยาลัยผ่านช่องทางทางการได้ค่ะ",
+    "หากอยู่ในอันตรายหรือรู้สึกไม่ปลอดภัย ให้ติดต่อคนใกล้ตัวทันที โทร 1323 สายด่วนสุขภาพจิต หรือ 1669 กรณีฉุกเฉินนะคะ",
   ];
 
   if (asksContact) return contact.join("\n");
@@ -797,6 +794,18 @@ function answerAiReadyQuestion(question: string, chunks: KnowledgeChunk[]) {
   return finalLines.join("\n");
 }
 
+// Plain text added via the staff draft editor can be retrieved by a matching
+// public title, without a model or guessing from unrelated documents.
+function exactReviewedExcerpt(question:string,chunks:KnowledgeChunk[]){
+ const compact=(v:string)=>v.toLowerCase().replace(/\s+/g,"").replace(/[?？!！]/g,"");
+ const q=compact(question);if(q.length<4)return null;
+ const hits=chunks.filter(c=>{
+  const t=compact(c.knowledge_documents?.title??"");
+  return t.length>=4&&(q===t||q.includes(t)||t.includes(q))&&c.chunk_index===0;
+ });
+ const ids=new Set(hits.map(c=>c.document_id));if(ids.size!==1)return null;
+ const hit=hits[0];return {answer:hit.content.trim(),source:{id:hit.document_id,title:hit.knowledge_documents?.title??"เอกสาร",type:hit.knowledge_documents?.source_type??"text"}};
+}
 function answerFacultyRosterQuestion(question: string, chunks: KnowledgeChunk[]) {
   const rosterChunks = chunks.filter((chunk) => chunk.knowledge_documents?.title === "AI READY academic staff MCT curriculum faculty roster");
   if (!rosterChunks.length) return null;
@@ -1008,7 +1017,7 @@ return async function POST(request:Request) {
       );
     }
 
-    const intent = inferIntent(cleanMessages, lastUserMessage);
+    const intent:ChatIntent = /9q|แบบประเมินโรคซึมเศร้า 9 คำถาม/i.test(lastUserMessage) ? {type:"nine_q",query:"9Q"} : inferIntent(cleanMessages, lastUserMessage);
     modelIntent=intent.type;
     if(intent.type==="nine_q"||intent.type==="mental_health"||intent.type==="retire") modelPrivacyBlocked=true;
     const knowledgeQuery = intent.query;
@@ -1021,12 +1030,17 @@ return async function POST(request:Request) {
       try {
         chunks = mergeChunks(chunks, await searchKnowledge(knowledgeQuery));
       } catch {}
-    } else if (intent.type !== "general" && intent.type !== "orientation" && intent.type !== "ptech_meaning") {
+    } else if (intent.type !== "orientation" && intent.type !== "ptech_meaning" && intent.type !== "nine_q" && intent.type !== "mental_health") {
       try {
         chunks = await searchKnowledge(knowledgeQuery);
       } catch {
         chunks = [];
       }
+    }
+
+    if (!["retire","mental_health","nine_q"].includes(intent.type)) {
+      const verified=exactReviewedExcerpt(lastUserMessage,chunks);
+      if(verified)return NextResponse.json({answer:await localizeAnswer(verified.answer,language),provider:"knowledge-direct",sources:[verified.source]});
     }
 
     if (intent.type === "ptech_meaning") {
@@ -1039,23 +1053,7 @@ return async function POST(request:Request) {
     }
 
     if (intent.type === "nine_q") {
-      const nineQAnswer = answerNineQResult(lastUserMessage);
-      if (!nineQAnswer) {
-        return NextResponse.json({
-          answer: await localizeAnswer("แบบประเมิน 9Q ควรทำผ่านหน้าต่างแบบประเมินก่อนนะคะ แล้วระบบจะส่งคะแนนรวมมาให้พี่เทคช่วยแนะนำต่อค่ะ", language),
-          provider: "conversation-direct",
-          sources: [],
-        });
-      }
-      return NextResponse.json({
-        answer: await localizeAnswer(nineQAnswer, language),
-        provider: "knowledge-direct",
-        sources: chunks.map((chunk) => ({
-          id: chunk.document_id,
-          title: chunk.knowledge_documents?.title ?? "เอกสารไม่ระบุชื่อ",
-          type: chunk.knowledge_documents?.source_type ?? "text",
-        })),
-      });
+      return NextResponse.json({answer:"แบบประเมิน 9Q คำนวณบนอุปกรณ์ของน้องเท่านั้นค่ะ เปิดจากปุ่มแบบประเมิน และไม่ต้องส่งคะแนนหรือคำตอบในช่องแชท หากกังวลใจให้ติดต่อผู้เชี่ยวชาญหรือคนที่ไว้ใจได้",provider:"conversation-direct",sources:[]});
     }
 
     if (intent.type === "mental_health") {
@@ -1072,7 +1070,9 @@ return async function POST(request:Request) {
     }
 
     if (intent.type === "insurance") {
-      const insuranceAnswer = answerInsuranceQuestion(lastUserMessage) || answerAiReadyQuestion(lastUserMessage, chunks);
+      const scoped=chunks.filter(c=>/ประกัน|insurance/i.test(c.knowledge_documents?.title??""));
+      const insuranceAnswer = answerAiReadyQuestion(lastUserMessage, scoped) || "พี่เทคยังไม่มีข้อมูลกรมธรรม์ของปีการศึกษานี้ที่ผ่านการตรวจสอบค่ะ กรุณาตรวจสิทธิ์และวงเงินกับงานพัฒนานักศึกษาก่อนใช้บริการ";
+      chunks=scoped;
       if (insuranceAnswer) {
         return NextResponse.json({
           answer: await localizeAnswer(insuranceAnswer, language),
@@ -1087,7 +1087,7 @@ return async function POST(request:Request) {
     }
 
     if (intent.type === "retire") {
-      const retireCheckAnswer = answerRetireCheck(lastUserMessage);
+      const retireCheckAnswer = null; // Do not decide student status from a stale hardcoded threshold.
       if (!retireCheckAnswer) {
         try {
           chunks = chunks.length ? chunks : await searchKnowledge("รีไทร์ พ้นสภาพ เกรดเฉลี่ย GPA หน่วยกิต");
@@ -1095,7 +1095,8 @@ return async function POST(request:Request) {
           chunks = [];
         }
       }
-      const directRetireAnswer = retireCheckAnswer || answerAiReadyQuestion("รีไทร์ พ้นสภาพ เกรดเฉลี่ย GPA หน่วยกิต", chunks);
+      chunks=chunks.filter(c=>/พ้นสภาพ|รีไทร์|retire|เกรดเฉลี่ย/i.test(c.knowledge_documents?.title??""));
+      const directRetireAnswer = answerAiReadyQuestion(lastUserMessage, chunks) || "ยังไม่มีเกณฑ์พ้นสภาพที่ยืนยันว่าตรงกับหลักสูตรและปีการศึกษาของน้องค่ะ ติดต่อทะเบียนหรืออาจารย์ที่ปรึกษาเพื่อยืนยันสถานะจริงนะคะ";
       if (!directRetireAnswer) {
         const result = await askModel({ messages: cleanMessages, chunks, language, ...aiRouting });
         return chatResponse(request, clientKey, cooldownEnabled, cooldownLimit, {
@@ -1130,8 +1131,8 @@ return async function POST(request:Request) {
 
     if (intent.type === "faculty_roster") {
       const rosterChunks = chunks.filter((chunk) => chunk.knowledge_documents?.title === "AI READY academic staff MCT curriculum faculty roster");
-      const scopedChunks = rosterChunks.length ? rosterChunks : chunks;
-      const rosterAnswer = answerFacultyRosterQuestion(lastUserMessage, scopedChunks) || answerAiReadyQuestion(knowledgeQuery, scopedChunks);
+      const scopedChunks = rosterChunks;
+      const rosterAnswer = answerFacultyRosterQuestion(lastUserMessage, scopedChunks) || answerAiReadyQuestion(knowledgeQuery, scopedChunks) || "พี่เทคยังไม่มีรายชื่อหรือข้อมูลติดต่อที่ตรวจสอบแล้วค่ะ กรุณาตรวจจากเว็บไซต์คณะหรือสอบถามสำนักงานสาขา";
       if (rosterAnswer) {
         return NextResponse.json({
           answer: await localizeAnswer(rosterAnswer, language),
@@ -1147,8 +1148,8 @@ return async function POST(request:Request) {
 
     if (intent.type === "administration_policy") {
       const policyChunks = chunks.filter((chunk) => chunk.knowledge_documents?.title === "AI READY administration faculty policy vision strategy MCT");
-      const scopedChunks = policyChunks.length ? policyChunks : chunks;
-      const policyAnswer = answerAdministrationPolicyQuestion(lastUserMessage) || answerAiReadyQuestion(lastUserMessage, scopedChunks) || answerAiReadyQuestion(knowledgeQuery, scopedChunks);
+      const scopedChunks = policyChunks;
+      const policyAnswer = answerAiReadyQuestion(lastUserMessage, scopedChunks) || answerAiReadyQuestion(knowledgeQuery, scopedChunks) || "พี่เทคยังไม่มีนโยบายฉบับปัจจุบันที่ผ่านการตรวจสอบค่ะ กรุณาตรวจจากประกาศของคณะโดยตรง";
       if (policyAnswer) {
         return NextResponse.json({
           answer: await localizeAnswer(policyAnswer, language),
@@ -1174,10 +1175,9 @@ return async function POST(request:Request) {
     }
 
     if (intent.type === "academic_calendar") {
-      const calendarAnswer =
-        answerAcademicCalendarQuestion(lastUserMessage) ||
-        answerAiReadyQuestion(knowledgeQuery, chunks) ||
-        answerAiReadyQuestion(lastUserMessage, chunks);
+      const requestedYears=lastUserMessage.match(/25[0-9]{2}|20[0-9]{2}/g)||[];
+      chunks=chunks.filter(c=>/ปฏิทิน|academic.calendar/i.test(c.knowledge_documents?.title??"") && requestedYears.every(y=>(c.content+" "+(c.knowledge_documents?.title??"")).includes(y)));
+      const calendarAnswer = answerAiReadyQuestion(lastUserMessage, chunks) || "พี่เทคยังไม่มีปฏิทินการศึกษาฉบับที่ตรวจสอบแล้วสำหรับคำถามนี้ค่ะ กรุณาตรวจประกาศหรือระบบทะเบียนของมหาวิทยาลัยก่อนยึดวันกำหนดส่งหรือวันสอบ";
       if (calendarAnswer) {
         return NextResponse.json({
           answer: await localizeAnswer(calendarAnswer, language),
