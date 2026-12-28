@@ -1,0 +1,1 @@
+import {onRequest} from "./router";import type {Env} from "./db";export default {async fetch(request:Request,env:Env&{ASSETS:Fetcher},context:ExecutionContext){if(!new URL(request.url).pathname.startsWith("/api/"))return env.ASSETS.fetch(request);return onRequest({request,env,waitUntil:context.waitUntil.bind(context)});}};

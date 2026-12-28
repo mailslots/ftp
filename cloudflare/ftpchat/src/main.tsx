@@ -1,0 +1,1 @@
+import {createRoot} from "react-dom/client";import {PTechApp} from "./components/p-tech-app";import "./admin.css";createRoot(document.getElementById("root")!).render(<PTechApp/>);
